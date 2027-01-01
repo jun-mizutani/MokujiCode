@@ -1,0 +1,38 @@
+# 更新日: 2026-12-10
+
+[package]
+name = "mokuji-code"
+version = "0.1.0"
+description = "MokujiCode cross-platform code editor and local coding agent"
+authors = ["Jun Mizutani"]
+edition = "2021"
+default-run = "mokuji-code"
+
+[features]
+harness-bench = []
+
+[lib]
+name = "mokuji_code_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.4.1", features = [] }
+
+[dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "=1.0.150"
+dirs = "6.0.0"
+reqwest = { version = "0.11.27", default-features = false, features = ["json"] }
+tauri = { version = "2.11.2", features = [] }
+tauri-plugin-dialog = "2.7.1"
+tauri-plugin-opener = "2.5.4"
+tempfile = "3.15"
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["sync", "time"] }
+ignore = "=0.4.23"
+regex = "=1.12.3"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }

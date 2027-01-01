@@ -1,0 +1,36 @@
+@startuml
+title Apply in the editor or save immediately
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:Review one existing-file proposal;
+if (Apply in editor?) then (Apply)
+  :Check disk and editor versions;
+  if (Target matches?) then (Yes)
+    :Update the tab and keep it unsaved;
+    :Review any further proposals in Changes;
+    :Choose File → Save after reviewing;
+  else (No)
+    :Keep the existing edits and check the target;
+    stop
+  endif
+else (Apply and Save)
+  if (Unsaved edits or external changes?) then (Yes)
+    :Keep the file and the tab unchanged;
+    stop
+  endif
+endif
+:Check the version again and save;
+:Test the saved file after a successful write;
+stop
+@enduml

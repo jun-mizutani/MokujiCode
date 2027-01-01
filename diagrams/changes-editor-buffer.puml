@@ -1,0 +1,38 @@
+@startuml
+' エディタの未保存本文とディスク上の版を分けて扱う流れ
+' 更新日: 2026-12-01
+title 編集ページで確認するか、その場で保存するか
+skinparam defaultFontName Hiragino Sans
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:既存ファイルの単独候補を確認;
+if (編集ページで確認する？) then (適用)
+  :ディスクと編集本文を照合;
+  if (変更箇所を特定できた？) then (はい)
+    :タブに適用し、未保存の印を表示;
+    :次の候補があれば変更候補に戻って確認;
+    :本文を確認し［ファイル］→［保存］;
+  else (いいえ)
+    :編集内容を残して対象を確認;
+    stop
+  endif
+else (適用して保存)
+  if (未保存の編集や外部更新がある？) then (はい)
+    :ファイルとタブの内容を保って停止;
+    stop
+  endif
+endif
+:保存直前に版を照合して書き込む;
+:保存成功後にディスクの版をテスト;
+stop
+@enduml

@@ -1,0 +1,14 @@
+.DS_Store
+._*
+*~
+*#
+.env
+.env.*
+!.env.example
+.build*/
+.swiftpm/
+build/
+dist/
+node_modules/
+target/
+src-tauri/gen/

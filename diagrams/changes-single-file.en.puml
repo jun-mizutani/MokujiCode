@@ -1,0 +1,49 @@
+@startuml
+title Review one proposal for one file
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:User specifies the target and requested change;
+:Model reads the file;
+:Model requests propose_edit, propose_edit_lines
+or propose_file;
+:Rust checks the path, source revision or destination,
+replacement conditions, and size;
+if (Proposal created?) then (Yes)
+  :Save the proposal ID and diff in chat history;
+  :Show the proposal in Changes after the reply;
+  :User reviews the before and after text;
+  if (Apply and save?) then (Yes)
+    if (Target tab has unsaved edits?) then (Yes)
+      :Keep the edits and stop the save;
+      :Save the tab or close it without saving;
+      :Read the disk version and rebuild the proposal if needed;
+    else (No)
+      :Rust compares the disk revision with the proposal baseline;
+      if (Revisions match?) then (Yes)
+        :Save via a temporary file;
+        :Mark the proposal applied;
+        :Reload the open clean tab;
+      else (No)
+        :Stop the save and leave the proposal pending;
+        :Recreate the proposal using the latest disk revision;
+      endif
+    endif
+  else (Leave pending)
+    :Keep the proposal or delete it from Changes;
+  endif
+else (No)
+  :Return the error to the model and continue investigating;
+endif
+stop
+@enduml

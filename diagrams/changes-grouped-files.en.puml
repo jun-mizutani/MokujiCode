@@ -1,0 +1,44 @@
+@startuml
+title Group related edits to one or several files
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:Model passes edits[] and optional creates[] to propose_edits;
+:Rust groups edits by path;
+:Check that matches are unique and do not overlap,
+and check the original file revisions;
+:Store the changes by file under one proposal ID;
+:Show one proposal in Changes;
+:User selects each file and reviews the before and after text;
+if (Apply and save?) then (Yes)
+  :Choose Apply and Save for the batch;
+  :Rust checks all target tabs for unsaved edits
+and verifies the original revisions before writing;
+  if (All targets pass?) then (Yes)
+    :Save each file atomically;
+    if (A write fails?) then (Yes)
+      :Report which paths were already saved;
+      :Keep the proposal pending for review;
+    else (No)
+      :Mark the proposal applied after every file is saved;
+      :Reload open clean tabs;
+    endif
+  else (No)
+    :Stop before writing any files;
+    :Reread the affected file and recreate the proposal;
+  endif
+else (Leave pending)
+  :Keep the proposal pending;
+endif
+stop
+@enduml

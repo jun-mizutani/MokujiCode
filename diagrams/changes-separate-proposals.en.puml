@@ -1,0 +1,41 @@
+@startuml
+title Apply and save separate proposals in order
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:AI Chat creates separate proposals A, B, and C;
+:Changes lists each proposal by ID;
+:User reviews the pending proposals;
+:Choose Save Pending Changes in Order;
+:Process proposals from oldest to newest;
+while (Another proposal?) is (Yes)
+  :Check the disk revision and unsaved tabs;
+  if (Target changed since the proposal was created?) then (Yes)
+    :Stop at this proposal and report the error and progress;
+    :Keep earlier saved changes on disk;
+    :Leave this proposal and later ones pending;
+    stop
+  else (No)
+    :Save the current proposal to disk;
+    :Mark the proposal applied;
+  endif
+endwhile (No)
+:Show the number of completed proposals;
+stop
+
+note right
+For proposals to one file, each original text span must
+match uniquely in the version saved by the preceding proposal.
+If changes conflict, recreate the proposal from the latest version.
+end note
+@enduml

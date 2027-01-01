@@ -1,0 +1,47 @@
+@startuml
+' propose_editsで1つの候補にまとめた複数変更の確認・保存
+' 更新日: 2026-12-01
+title 1ファイルの複数箇所、または複数ファイルを1候補にまとめる
+skinparam defaultFontName Hiragino Sans
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:モデルが propose_edits に edits[] と
+必要なら creates[] を渡す;
+:Rustが同じパスの編集をまとめる;
+:各変更の一意性・重なり・元の版を検査;
+:一つの候補IDにファイル別の結果を保存;
+:Changesに候補を1件表示;
+:利用者がファイルを選び
+変更前・変更後を順に確認;
+if (採用して保存する?) then (はい)
+  :「まとめて適用して保存」を押す;
+  :Rustが全対象の未保存タブと元の版を
+最初の書き込み前に照合;
+  if (全対象が照合を通過?) then (はい)
+    :ファイルごとに原子的に保存;
+    if (途中のファイルで書込エラー?) then (あり)
+      :先に保存できたパスを報告;
+      :候補は保留のまま、残りを確認;
+    else (なし)
+      :全ファイル保存後に候補を適用済みと記録;
+      :開いている保存済みタブを更新;
+    endif
+  else (いいえ)
+    :どれも書き込まず停止;
+    :該当ファイルを読み直して候補を作り直す;
+  endif
+else (保留)
+  :候補を保留状態で残す;
+endif
+stop
+@enduml

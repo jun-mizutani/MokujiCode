@@ -1,0 +1,52 @@
+@startuml
+' MokujiCodeの単一ファイル候補を確認してディスクへ保存する流れ
+' 更新日: 2026-12-01
+title 変更候補が1件・1ファイルの場合
+skinparam defaultFontName Hiragino Sans
+skinparam defaultFontSize 14
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F8FA
+  BorderColor #56616F
+  DiamondBackgroundColor #FFF4D8
+  DiamondBorderColor #B87500
+}
+skinparam ArrowColor #56616F
+
+start
+:利用者が対象と変更内容を依頼;
+:モデルが対象ファイルを読む;
+:モデルが propose_edit、propose_edit_lines
+または propose_file を要求;
+:Rustがパス、現在の版または保存先、
+置換条件、容量を確認;
+if (候補を作成できた?) then (はい)
+  :候補IDと差分を対話の履歴に保存;
+  :回答後にChangesへ候補を表示;
+  :利用者が変更前と変更後を確認;
+  if (採用して保存する?) then (はい)
+    if (対象タブに未保存の編集がある?) then (ある)
+      :編集内容を保護して保存を止める;
+      :編集ページで保存または保存せず閉じる;
+      :ディスク版を読み直し、必要なら候補を作り直す;
+    else (ない)
+      :Rustが現在のディスク版と候補元の版を照合;
+      if (版が一致する?) then (一致)
+        :一時ファイル経由でディスクへ保存;
+        :候補を適用済みとして記録;
+        :開いている保存済みタブを読み直す;
+      else (不一致)
+        :保存を止めて候補を保留状態にする;
+        :最新のディスク版から候補を作り直す;
+      endif
+    endif
+  else (保留)
+    :候補を残す
+またはChangesから削除;
+  endif
+else (作成できない)
+  :エラーをモデルへ返し、再調査を続ける;
+endif
+stop
+@enduml

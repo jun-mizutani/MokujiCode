@@ -1,0 +1,13 @@
+{
+  "name": "mokuji-code",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build:frontend": "node scripts/build-frontend.mjs",
+    "dev:app": "cargo tauri dev",
+    "build": "node scripts/build-app.mjs"
+  }
+}

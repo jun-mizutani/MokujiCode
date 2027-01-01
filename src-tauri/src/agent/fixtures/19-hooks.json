@@ -1,0 +1,16 @@
+{
+  "settings": {"afterSave":true,"afterBuildFailure":true,"afterTurn":true},
+  "messages": [
+    {"role":"assistant","content":"編集内容の保存を要求します。","tool_calls":[
+      {"id":"s1","type":"function","function":{"name":"save_file","arguments":"{\"path\":\"app/tests/review.rs\"}"}}
+    ]},
+    {"role":"tool","tool_call_id":"s1","content":"{\"status\":\"saved\",\"path\":\"app/tests/review.rs\",\"after_save_hook\":{\"kind\":\"saveCheck\",\"subject\":\"app/tests/review.rs\",\"first\":1,\"second\":1}}"}
+  ],
+  "turn": {"hookReports":[
+    {"kind":"saveCheck","subject":"app/tests/review.rs","first":1,"second":1},
+    {"kind":"turnSummary","subject":"","first":1,"second":0}
+  ]},
+  "verification": {"hookReports":[
+    {"kind":"buildFailure","subject":"tests/review.rs:6:14 — cannot find value `missing` in this scope","first":0,"second":0}
+  ]}
+}
