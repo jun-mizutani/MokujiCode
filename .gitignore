@@ -1,6 +1,7 @@
-.DS_Store
-._*
+# Emacs backup files
 *~
+# Emacs auto-save files
+\#*#
 *#
 .env
 .env.*
@@ -12,3 +13,19 @@ dist/
 node_modules/
 target/
 src-tauri/gen/
+
+# macOS metadata and resource forks
+.DS_Store
+._*
+__MACOSX/
+.AppleDouble/
+.LSOverride
+.Spotlight-V100/
+.Trashes/
+.fseventsd/
+.TemporaryItems/
+.DocumentRevisions-V100/
+.VolumeIcon.icns
+.AppleDB/
+.AppleDesktop/
+.apdisk

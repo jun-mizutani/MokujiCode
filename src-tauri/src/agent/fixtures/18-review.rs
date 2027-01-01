@@ -1,5 +1,5 @@
+// Copyright (C) 2026-2027 Jun Mizutani
 use settings_example::ui::Ui;
-
 #[test]
 fn normalize_every_crlf() {
     let mut ui = Ui::default();
