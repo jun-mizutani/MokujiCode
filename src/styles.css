@@ -221,11 +221,9 @@ dialog small, .settings-hint { font-size: var(--dialog-note-size); }
 
 .agent-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .agent-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.agent-chat-actions { font-size: 11px; gap: 6px; }
-.agent-chat-actions button { border: 1px solid #89a7c9; border-radius: 5px; padding: 4px 8px; background: #c7d9ed; color: #213e60; }
-.agent-chat-actions button:hover:not(:disabled) { background: #b5cce7; }
-.agent-chat-actions button:disabled { border-color: #aebaca; background: #d8dfe8; color: #4e5d70; }
-#agent-project-path { min-width: 0; max-width: min(360px, 100%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.agent-chat-actions, .agent-compose-actions { font-size: 12px; gap: 6px; }
+.agent-chat-actions button, .agent-compose-actions label { white-space: nowrap; }
+#agent-project-path { flex: 1 1 72px; min-width: 0; max-width: min(360px, 100%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workspace-page-switch { display: flex; flex: none; gap: 2px; }
 .workspace-page-switch button[aria-pressed="true"] { background: #0866cc; color: #fff; }
 .agent-transcript { font-size: var(--agent-text-size, 16px); flex: 1; min-height: 0; overflow: auto; border: 1px solid #8795a5; border-radius: 6px; padding: 12px; }
@@ -237,17 +235,14 @@ dialog small, .settings-hint { font-size: var(--dialog-note-size); }
 #agent-summary-status:empty { display: none; }
 
 .agent-transcript h3, .agent-transcript p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-form { display: grid; gap: 6px; }
+.agent-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .agent-form textarea { font: inherit; font-size: var(--agent-text-size, 16px); width: 100%; resize: vertical; }
-.agent-form button { margin-left: auto; }
-#agent-send { border: 1px solid #1956ad; border-radius: 5px; padding: 4px 10px; background: #2563c5; color: #fff; }
-#agent-send:disabled { border-color: #cbd5e1; background: #e5e9ef; color: #586578; }
-#agent-stop { border: 1px solid #922e23; border-radius: 5px; padding: 4px 10px; background: #ad3d30; color: #fff; }
-#agent-stop:hover:not(:disabled) { background: #942f24; }
-#agent-stop:disabled { border-color: #bb9d98; background: #e4c6c1; color: #653c36; }
+.agent-attachment button { margin-left: auto; }
 .showing-agent .toolbar > :not(.workspace-page-switch, #zoom-controls, #agent-input-budget, #agent-turn-count, #agent-live-usage) { display: none; }
-.agent-compose-actions { flex-wrap: nowrap; }
+.agent-compose-actions { flex-wrap: wrap; }
 .agent-compose-actions button { flex: none; }
+.agent-compose-actions label { display: inline-flex; align-items: center; }
+.agent-form .agent-attachment button { font-size: 12px; }
 #agent-status { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 #agent-status[data-activity="ready"] { color: #15803d; }
 .agent-transcript details > summary { cursor: pointer; font-weight: 600; }
@@ -375,3 +370,22 @@ dialog small, .settings-hint { font-size: var(--dialog-note-size); }
 #recheck-items, #recheck-options { max-height: 32vh; overflow: auto; }
 #workflow-path, #review-target, #recheck-options { overflow-wrap: anywhere; }
 .agent-hook-line { white-space: pre-wrap; font-size: .92em; }
+
+.agent-metrics { margin-block: 6px; font-size: .9em; font-variant-numeric: tabular-nums; }
+.agent-metrics > div { overflow: auto; max-height: 40vh; margin: 6px 0; }
+.agent-metrics table { border-spacing: 0; white-space: nowrap; width: 100%; text-align: right; }
+.agent-metrics :is(th, td) { padding: 5px 9px; border-bottom: 1px solid #ccd6df; }
+.agent-metrics th { position: sticky; top: 0; background: #e6eef7; color: #253f59; text-align: right; }
+.agent-metrics :is(th, td):first-child { text-align: left; }
+.agent-metrics tr:nth-child(even) { background: #829bb414; }
+.agent-metrics > details { margin-top: 8px; }
+
+/* 本文の大きさは対話のズームに合わせ、回答が届いた時だけ境目を示す */
+.agent-transcript article > h3 { color: #18549b; font: inherit; margin: 0 0 10px; }
+.agent-transcript, .agent-form textarea { line-height: 1.45; }
+.agent-turn-answer-heading { font-size: inherit; font-weight: 600; margin: 12px 0 4px; padding-top: 8px; border-top: 1px solid #8795a566; }
+.agent-turn-answer-heading:has(+ .agent-turn-answer:empty) { display: none; }
+.agent-turn-answer { margin-top: 0; }
+:is(.agent-chat-actions, .agent-compose-actions) button { font: inherit; border: 1px solid #89a7c9; border-radius: 5px; padding: 4px 8px; background: #c7d9ed; color: #213e60; }
+:is(.agent-chat-actions, .agent-compose-actions) button:hover:not(:disabled) { background: #b5cce7; }
+:is(.agent-chat-actions, .agent-compose-actions) button:disabled { border-color: #aebaca; background: #d8dfe8; color: #4e5d70; }

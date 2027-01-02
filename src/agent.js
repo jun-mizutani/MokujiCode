@@ -8,6 +8,65 @@ import { bindSidebarResizer } from "./editor.js";
 import { preferences, savePreferences } from "./settings.js";
 import { app, basename, confirmAction, displayError, getElement, invoke, open, setLocalizedStatus, setMessage, tauri } from "./workspace.js";
 
+/// 展開するまで表とJSONの生成を遅らせ、長い履歴の再表示を軽くする
+function performanceView(metrics) {
+  const label = (ja, en) => uiLocale() === "en" ? en : ja;
+  const node = (tag, text) => {
+    const element = document.createElement(tag);
+    if (text != null) element.textContent = text;
+    return element;
+  };
+  const count = n => Number.isFinite(n) ? n.toLocaleString(uiLocale()) : "—";
+  const time = ms => !Number.isFinite(ms) ? "—" : ms < 1000 ? ms.toFixed(0) + " ms" : (ms / 1000).toFixed(2) + " s";
+  const generations = metrics.generations ?? [];
+  const details = node("details");
+  details.className = "agent-input-history agent-metrics";
+  details.append(node("summary", t("性能計測の詳細") + label(" · 生成 ", " · Generations ") + generations.length));
+  details.addEventListener("toggle", () => {
+    if (!details.open || details.childElementCount > 1) return;
+    const summary = [label("依頼判定 ", "Request classification ") + time(metrics.intent_ms)];
+    if (metrics.first_save_ms != null) summary.push(label("初回保存まで ", "First save after ") + time(metrics.first_save_ms));
+    if (metrics.approval_wait_ms) summary.push(label("承認待ち ", "Approval wait ") + time(metrics.approval_wait_ms));
+    details.append(node("p", summary.join(" · ")));
+    // サーバーの未報告値と実測のゼロを区別し、狭い画面では表だけを横スクロールする
+    function table(headers, rows) {
+      if (!rows.length) return;
+      const wrap = node("div"), grid = node("table");
+      const header = grid.createTHead().insertRow();
+      for (const title of headers) header.append(node("th", title));
+      const body = grid.createTBody();
+      for (const cells of rows) {
+        const row = body.insertRow();
+        for (const value of cells) row.insertCell().textContent = value;
+      }
+      wrap.append(grid);
+      details.append(wrap);
+    }
+    table(label(["生成","入力","再利用","新規計算","入力処理","出力生成","所要時間","終了理由"],
+      ["Run","Input","Cached","New","Prefill","Decode","Elapsed","Finish"]), generations.map((g,i) => {
+      const timing = g.stream?.timings;
+      const reason = g.stream?.finish_reason ?? (g.stream?.interrupted ? "interrupted" : null);
+      const finish = new Map([["stop",label("終了","Stop")],["length",label("生成上限","Output limit")],
+        ["tool_calls",label("ツール要求","Tool call")],["interrupted",label("中断","Interrupted")]]);
+      return [String(i+1) + (g.retry ? label(" 再試行"," Retry") : ""), count(g.input_tokens),
+        count(timing?.cache_n), count(timing?.prompt_n), time(timing?.prompt_ms), time(timing?.predicted_ms),
+        time(g.elapsed_ms), finish.get(reason) ?? reason ?? "—"];
+    }));
+    details.append(node("small", label("入力・再利用・新規計算はトークン数。— は記録なし", "Input, cached and new are token counts. — means unavailable.")));
+    table(label(["ツール","結果","承認待ち","所要時間"],["Tool","Result","Approval wait","Elapsed"]),
+      (metrics.tools ?? []).map(tool => [tool.name, tool.deferred ? label("保留","Deferred") :
+        tool.reused ? label("再利用","Reused") : tool.success ? label("成功","Success") : label("失敗","Failed"),
+        time(tool.approval_wait_ms),time(tool.elapsed_ms)]));
+    const raw = node("details");
+    raw.append(node("summary",label("元の記録（JSON）","Raw data (JSON)")));
+    raw.addEventListener("toggle", () => {
+      if (raw.open && raw.childElementCount === 1) raw.append(node("pre",JSON.stringify(metrics,null,2)));
+    });
+    details.append(raw);
+  });
+  return details;
+}
+
 /// AI対話を初期化し、文書の操作はエディタの公開機能を通して行う
 export function createAgent(documents, setAgentPage) {
   // AI対話の入力・表示を管理し、保存とモデル通信はRustの専用コマンドへ渡す
@@ -240,7 +299,10 @@ export function createAgent(documents, setAgentPage) {
     answer.className = "agent-turn-answer";
     const tools = document.createElement("ul");
     tools.className = "agent-turn-tools";
-    article.append(request, tools, details, answer);
+    const answerHeading = document.createElement("h4");
+    answerHeading.className = "agent-turn-answer-heading";
+    answerHeading.textContent = t("回答");
+    article.append(request, tools, details, answerHeading, answer);
     return { article, details, thinking, answer, tools };
   }
 
@@ -297,7 +359,7 @@ export function createAgent(documents, setAgentPage) {
     const firstPrompt = turns[0]?.prompt;
     if (firstPrompt && agentSessionTitles.get(agentSessionID) !== firstPrompt) {
       agentSessionTitles.set(agentSessionID, firstPrompt);
-      getElement("agent-project-path").textContent = basename(agentProjectPath) + " / " + sessionTitle(agentSessionID);
+      getElement("agent-project-path").textContent = projectName(agentProjectPath) + " / " + sessionTitle(agentSessionID);
       renderAgentProjects();
     }
     showAgentTurnCount();
@@ -334,12 +396,17 @@ export function createAgent(documents, setAgentPage) {
     transcript.prepend(button);
   }
 
+  // 画面と「回答を開く」でだけ作業報告とモデル本文を並べる
+  function displayedReply(turn) {
+    return [turn.application_report, turn.answer].filter(Boolean).join("\n\n");
+  }
+
   function renderSavedAgentTurn(turn, index, lastThinkingOpen = false) {
     const view = createAgentTurn(turn.prompt, turn.image_name);
     view.details.open = index === agentTurns.length - 1 && lastThinkingOpen;
     view.thinking.textContent = turn.thinking ?? "";
     view.details.hidden = !turn.thinking;
-    view.answer.textContent = turn.answer;
+    view.answer.textContent = displayedReply(turn);
     for (const report of turn.hook_reports ?? []) {
       const line = document.createElement("div");
       line.className = "agent-hook-line";
@@ -402,14 +469,7 @@ export function createAgent(documents, setAgentPage) {
       if (wait >= 1000) usage.textContent += (uiLocale() === "en" ? " · Approval wait " : " · 承認待ち ") + Math.floor(wait / 1000) + "s";
       view.article.append(usage);
       if (turn.run_usage.metrics) {
-        const details = document.createElement("details");
-        const title = document.createElement("summary");
-        title.textContent = t("性能計測の詳細");
-        const data = document.createElement("pre");
-        data.textContent = JSON.stringify(turn.run_usage.metrics, null, 2);
-        details.className = "agent-input-history";
-        details.append(title, data);
-        view.article.append(details);
+        view.article.append(performanceView(turn.run_usage.metrics));
       }
     }
     const records = turn.tool_records ?? [];
@@ -453,7 +513,8 @@ export function createAgent(documents, setAgentPage) {
 
   /// 選択中の対話で、本文のある最新の回答を取得する
   function latestAgentReply() {
-    return agentTurns.findLast((turn) => turn.answer?.trim())?.answer;
+    const latest = agentTurns.findLast(turn => turn.application_report || turn.answer?.trim());
+    return latest && displayedReply(latest);
   }
 
   /// 回答をディスクに保存せず、既存のMarkdownプレビューで表示する
@@ -692,7 +753,7 @@ export function createAgent(documents, setAgentPage) {
     const rawTurns = agentTurns.slice(summary?.through ?? 0).filter((turn) => !turn.error);
     const raw = rawTurns.length;
     getElement("agent-context-raw").textContent = rawTurns.map((turn) =>
-      [t("依頼") + "\n" + turn.prompt, turn.selection?.content, t("回答") + "\n" + turn.answer].filter(Boolean).join("\n\n")).join("\n\n────────\n\n");
+      [t("依頼") + "\n" + turn.prompt, turn.selection?.content, t("回答") + "\n" + displayedReply(turn)].filter(Boolean).join("\n\n")).join("\n\n────────\n\n");
     const boundary = getElement("agent-context-boundary");
     boundary.disabled = agentBusy || agentApplying || agentRestoringContext || !boundary.options.length;
     getElement("agent-context-rebuild").disabled = boundary.disabled;
@@ -949,10 +1010,10 @@ export function createAgent(documents, setAgentPage) {
     return { ...git, entries, selected };
   }
 
-  function rememberGitRepository(project, alias) {
+  async function rememberGitRepository(project, alias) {
     preferences.agentGitSelections ??= {};
     preferences.agentGitSelections[project] = alias;
-    savePreferences();
+    await savePreferences();
   }
 
   // 入力や結果を、対象リポジトリの見出しと一緒に表示する
@@ -1134,22 +1195,22 @@ export function createAgent(documents, setAgentPage) {
       if (id.startsWith("git-repo:")) {
         const name = id.slice("git-repo:".length);
         if (!git.entries.some(([alias]) => alias === name)) return;
-        rememberGitRepository(project, name);
+        await rememberGitRepository(project, name);
         renderGitTarget(name);
         await refreshNativeGitMenu(project);
         return;
       }
       if (id === "git-menu-init" || id === "git-menu-add") {
         const creating = id === "git-menu-init";
-        const location = creating ? await gitMenuPrompt(t("リポジトリの作成…"), project,
+        const location = creating ? await gitMenuPrompt(t("リポジトリの作成…"), projectFolder(project),
           { first: t("作業フォルダー直下"), second: t("配下のフォルダーを選択…") }) : { choice: "second" };
         if (location.choice === "cancel" || !location.choice) return;
         let entry = null;
         if (location.choice === "second") {
-          const chosen = await open({ directory: true, defaultPath: project,
+          const chosen = await open({ directory: true, defaultPath: projectFolder(project),
             title: t("Gitリポジトリのフォルダーを選択") });
           if (typeof chosen !== "string") return;
-          const path = await invoke("agent_git_repository_relative", { projectPath: project, path: chosen, existing: !creating });
+          const path = await invoke("agent_git_repository_relative", { projectPath: projectFolder(project), path: chosen, existing: !creating });
           const prior = git.repositories.find((item) => item.path === path);
           let alias = prior?.alias;
           if (!alias) {
@@ -1168,7 +1229,7 @@ export function createAgent(documents, setAgentPage) {
           await invoke("agent_save_git_repositories", { projectPath: project,
             repositories: [...git.repositories, { alias, path: entry.path }] });
         }
-        rememberGitRepository(project, alias);
+        await rememberGitRepository(project, alias);
         renderGitTarget(alias);
         await refreshNativeGitMenu(project);
         return;
@@ -1378,7 +1439,7 @@ export function createAgent(documents, setAgentPage) {
     const options = getElement("recheck-options");
     options.replaceChildren();
     recheckDocuments = [];
-    const prefix = agentProjectPath.replace(/[\\/]$/, "")+(agentProjectPath.includes("\\")?"\\":"/");
+    const prefix = projectFolder(agentProjectPath).replace(/[\\/]$/, "")+(agentProjectPath.includes("\\")?"\\":"/");
     // 履歴を新しい候補からたどり、直近の適用対象で現在も編集中のものだけを勧める
     const last = agentProposals.find(item => item.applied);
     const suggested = new Set(last?.files?.length ? last.files.map(file => file.path) : [last?.path]);
@@ -2306,6 +2367,15 @@ export function createAgent(documents, setAgentPage) {
   }
 
   // 登録済みのプロジェクトを並べ、選択中のプロジェクトの対話を一段下に表示する
+  // 追加登録用の識別子は履歴の選択に使い、画面やファイル操作には実パスを使う
+  function projectFolder(key) {
+    return key.replace(/^mokuji:[0-9a-f-]{36}:/i, "");
+  }
+
+  function projectName(key) {
+    return preferences.agentProjectNames[key] || basename(projectFolder(key)) || projectFolder(key);
+  }
+
   function renderAgentProjects() {
     const rows = document.createDocumentFragment();
     if (!preferences.agentProjects.length) {
@@ -2320,9 +2390,9 @@ export function createAgent(documents, setAgentPage) {
       row.type = "button";
       row.className = "agent-project-row";
       const archived = archivedProjects.has(project);
-      row.textContent = archived ? t("{name}（アーカイブ）", { name: basename(project) })
-        : (active ? "▾ " : "▸ ") + basename(project);
-      row.title = project;
+      row.textContent = archived ? t("{name}（アーカイブ）", { name: projectName(project) })
+        : (active ? "▾ " : "▸ ") + projectName(project);
+      row.title = projectFolder(project);
       row.setAttribute("aria-expanded", String(active));
       row.addEventListener("click", () => {
         if (archived) void openProjectSettings(project);
@@ -2404,8 +2474,8 @@ export function createAgent(documents, setAgentPage) {
     agentImage = draft?.image ?? null;
     renderAgentAttachment();
     const location = getElement("agent-project-path");
-    location.textContent = project ? basename(project) + (id === null ? "" : " / " + sessionTitle(id)) : "";
-    location.title = project;
+    location.textContent = project ? projectName(project) + (id === null ? "" : " / " + sessionTitle(id)) : "";
+    location.title = projectFolder(project);
     preferences.lastAgentProject = project;
     preferences.lastAgentSession = id;
     renderGitTarget();
@@ -2416,7 +2486,7 @@ export function createAgent(documents, setAgentPage) {
     if (project && id !== null) void refreshModelRequests(false);
     setLocalizedStatus(agentStatus, id === null ? (project ? "新しい対話を作成してください" : "先にプロジェクトのフォルダーを選択してください") : "送信できます");
     try {
-      savePreferences();
+      savePreferences().catch(error => setLocalizedStatus(agentStatus, "選択した対話を設定に保存できません: {error}", { error }));
     } catch (error) {
       setLocalizedStatus(agentStatus, "選択した対話を設定に保存できません: {error}", { error });
     }
@@ -2446,7 +2516,21 @@ export function createAgent(documents, setAgentPage) {
     try {
       const selected = await open({ directory: true, multiple: false, title: t("プロジェクトの作業フォルダーを選択") });
       if (typeof selected !== "string") return;
-      await loadAgentProject(selected, selected === agentProjectPath ? agentSessionID : undefined);
+      const folder = projectFolder(await invoke("agent_project_folder", { projectPath: "mokuji:" + crypto.randomUUID() + ":" + selected }));
+      if (!preferences.agentProjects.some(key => projectFolder(key) === folder)) {
+        await loadAgentProject(folder);
+        return;
+      }
+      if (!await confirmAction(t("同じフォルダーに別のプロジェクトを追加しますか？ファイルは共有し、対話と設定は分けて保存します。") + "\n\n" + folder)) return;
+      const key = "mokuji:" + crypto.randomUUID() + ":" + folder;
+      const names = new Set(preferences.agentProjects.map(projectName));
+      let n = 2;
+      while (names.has(projectName(key) + " (" + n + ")")) n++;
+      preferences.agentProjectNames[key] = projectName(key) + " (" + n + ")";
+      await loadAgentProject(key);
+      agentBusy = false;
+      await openProjectSettings(key);
+      getElement("agent-project-name").select();
     } catch (error) {
       agentStatus.textContent = displayError(error);
     } finally {
@@ -2538,6 +2622,7 @@ export function createAgent(documents, setAgentPage) {
   function setProjectDialogControls() {
     const archived = archivedProjects.has(editingProject);
     const locked = agentBusy || !editingProject;
+    getElement("agent-project-name").disabled = locked || archived;
     getElement("agent-project-choose-root").disabled = locked || archived;
     getElement("agent-project-references").disabled = locked || archived || noProjectSources;
     getElement("agent-project-git-repositories").disabled = locked || archived || noProjectSources;
@@ -2554,7 +2639,7 @@ export function createAgent(documents, setAgentPage) {
 
   // 保存済みの対話名と参照先をダイアログに読み込む
   async function loadProjectSettings() {
-    getElement("agent-project-root").value = editingProject;
+    getElement("agent-project-root").value = projectFolder(editingProject);
     const sessions = getElement("agent-project-session-select");
     sessions.replaceChildren();
     referenceDraft = [];
@@ -2596,7 +2681,8 @@ export function createAgent(documents, setAgentPage) {
   async function openProjectSettings(project) {
     if (!project || agentBusy || agentApplying || projectDialog.open || document.querySelector("dialog[open]")) return;
     editingProject = project;
-    getElement("agent-project-root").value = project;
+    getElement("agent-project-name").value = projectName(project);
+    getElement("agent-project-root").value = projectFolder(project);
     noProjectSources = false;
     projectDialog.showModal();
     await projectAction(async () => {
@@ -2652,9 +2738,13 @@ export function createAgent(documents, setAgentPage) {
       const destination = getElement("agent-project-root").value;
       const previous = editingProject;
       const session = agentProjectPath === previous ? agentSessionID : preferences.lastAgentSession;
-      if (destination !== previous) {
-        if (preferences.agentProjects.includes(destination)) throw new Error(t("登録済みのフォルダーです。左のプロジェクト一覧から選んでください。"));
-        if (!await confirmAction(t("作業フォルダーを変更しますか？") + "\n\n" + t("変更前: {path}", { path: previous }) + "\n" + t("変更後: {path}", { path: destination })
+      const name = getElement("agent-project-name").value.trim();
+      if (!name || preferences.agentProjects.some(key => key !== previous && projectFolder(key) === destination && projectName(key) === name)) {
+        throw new Error(t("同じフォルダー内で区別できるプロジェクト名を入力してください。"));
+      }
+      if (destination !== projectFolder(previous)) {
+        if (previous === projectFolder(previous) && preferences.agentProjects.includes(destination)) throw new Error(t("登録済みのフォルダーです。左のプロジェクト一覧から選んでください。"));
+        if (!await confirmAction(t("作業フォルダーを変更しますか？") + "\n\n" + t("変更前: {path}", { path: projectFolder(previous) }) + "\n" + t("変更後: {path}", { path: destination })
           + "\n\n" + t("対話と設定を引き継ぎます。以後の読み取りと Changes の保存先は変更後のフォルダーです。"))) return;
         editingProject = await invoke("agent_change_project_folder", { projectPath: previous, destination });
         for (const id of agentSessionIDs) {
@@ -2669,10 +2759,22 @@ export function createAgent(documents, setAgentPage) {
         }
         if (agentProjectPath === previous) agentProjectPath = editingProject;
         preferences.agentProjects = [...new Set(preferences.agentProjects.map((path) => path === previous ? editingProject : path))];
+        if (preferences.agentGitSelections?.[previous]) {
+          preferences.agentGitSelections[editingProject] = preferences.agentGitSelections[previous];
+          delete preferences.agentGitSelections[previous];
+        }
+        preferences.agentProjectNames[editingProject] = name;
+        delete preferences.agentProjectNames[previous];
         preferences.lastAgentProject = editingProject;
-        getElement("agent-project-root").value = editingProject;
-        savePreferences();
+        getElement("agent-project-root").value = projectFolder(editingProject);
+        await savePreferences();
         await loadAgentProject(editingProject, session);
+      }
+      preferences.agentProjectNames[editingProject] = name;
+      await savePreferences();
+      renderAgentProjects();
+      if (agentProjectPath === editingProject) {
+        getElement("agent-project-path").textContent = name + (agentSessionID === null ? "" : " / " + sessionTitle(agentSessionID));
       }
       await invoke("agent_save_references", { projectPath: editingProject, folders: referenceDraft.map(({ alias, path }) => ({ alias: alias.trim(), path })) });
       await invoke("agent_save_git_repositories", { projectPath: editingProject, repositories: gitDraft.map(({ alias, path }) => ({ alias: alias.trim(), path })) });
@@ -2687,8 +2789,8 @@ export function createAgent(documents, setAgentPage) {
     const info = await invoke("agent_storage_info", { projectPath: editingProject, sessionId });
     const date = info.modified_ms === null ? t("記録なし") : new Date(info.modified_ms).toLocaleString(uiLocale());
     const size = info.bytes.toLocaleString(uiLocale()) + " bytes";
-    const title = sessionId === null ? basename(editingProject) : getElement("agent-project-session-select").selectedOptions[0]?.textContent;
-    return [title, editingProject, t("更新: {date}", { date }), t("保存サイズ: {size}", { size }),
+    const title = sessionId === null ? projectName(editingProject) : getElement("agent-project-session-select").selectedOptions[0]?.textContent;
+    return [title, projectFolder(editingProject), t("更新: {date}", { date }), t("保存サイズ: {size}", { size }),
       info.sessions === null ? "" : t("対話数: {count}", { count: info.sessions })].filter(Boolean).join("\n");
   }
 
@@ -2739,6 +2841,8 @@ export function createAgent(documents, setAgentPage) {
         if (archivedProjects.has(project) && agentProjectPath === project) clearSelectedChat();
       }
       if (action === "delete") {
+        delete preferences.agentGitSelections?.[project];
+        delete preferences.agentProjectNames[project];
         preferences.agentProjects = preferences.agentProjects.filter((path) => path !== project);
         if (agentProjectPath === project) clearSelectedChat();
         if (preferences.lastAgentProject === project) {
@@ -2746,7 +2850,7 @@ export function createAgent(documents, setAgentPage) {
           preferences.lastAgentSession = null;
         }
         removeChatDrafts(project);
-        savePreferences();
+        await savePreferences();
       } else if (action === "restore") {
         await loadAgentProject(project, null);
       }

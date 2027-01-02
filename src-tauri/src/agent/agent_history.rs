@@ -47,6 +47,9 @@ pub struct Turn {
     pub(super) selection: Option<SelectedCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) image_name: Option<String>,
+    // 修正案の画面表示と、モデルが生成した最終本文を別々に保持する
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) application_report: Option<String>,
     pub(super) answer: String,
     #[serde(default)]
     pub(super) thinking: String,

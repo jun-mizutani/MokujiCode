@@ -22,9 +22,9 @@ export function bindSidebarResizer(container, handle, preferenceKey, onSaveError
     handle.setAttribute("aria-valuenow", String(width));
     handle.setAttribute("aria-valuemax", String(maximum));
   }
-  function persistWidth() {
+  async function persistWidth() {
     try {
-      savePreferences();
+      await savePreferences();
     } catch (error) {
       onSaveError(error);
     }
@@ -234,14 +234,14 @@ export function createEditor(onPageChanged) {
 
   /// 現在の領域だけ倍率を変更し、次回起動にも設定を引き継ぐ
   /// 画面を作り直さずCSS変数を更新し、プレビューのスクロール位置や本文の選択状態を保つ
-  function changeActiveZoom(delta) {
+  async function changeActiveZoom(delta) {
     const key = activeZoomKey();
     const current = normalizeZoomPercent(preferences[key]);
     const next = normalizeZoomPercent(current + delta);
     if (next === current) return;
     preferences[key] = next;
     try {
-      savePreferences();
+      await savePreferences();
     } catch (error) {
       setTranslatedMessage("表示倍率を保存できません: {error}", { error });
     }
@@ -251,12 +251,12 @@ export function createEditor(onPageChanged) {
 
   /// 現在表示している編集・Markdown領域の倍率を100%へ戻す
   /// もう一方の領域に保存した倍率は維持する
-  function resetActiveZoom() {
+  async function resetActiveZoom() {
     const key = activeZoomKey();
     if (normalizeZoomPercent(preferences[key]) === 100) return;
     preferences[key] = 100;
     try {
-      savePreferences();
+      await savePreferences();
     } catch (error) {
       setTranslatedMessage("表示倍率を保存できません: {error}", { error });
     }
@@ -452,7 +452,7 @@ export function createEditor(onPageChanged) {
     if (!destination) return;
     if (currentDirectory && currentDirectory !== destination) {
       preferences.previousDirectory = currentDirectory;
-      try { savePreferences(); }
+      try { await savePreferences(); }
       catch (error) { setTranslatedMessage("前のフォルダーを保存できません: {error}", { error }); }
     }
     currentDirectory = destination;
@@ -545,14 +545,14 @@ export function createEditor(onPageChanged) {
 
   /// 現在のフォルダーが未登録の場合だけFIFO末尾へ追加し、最大5件を保存する
   /// すでに登録済みなら順序と件数を変えず、利用者へ登録状態を知らせる
-  function addCurrentFolderFavorite() {
+  async function addCurrentFolderFavorite() {
     if (!currentDirectory) return;
     const favorites = Array.isArray(preferences.favoriteDirectories) ? preferences.favoriteDirectories : [];
     if (favorites.includes(currentDirectory)) return setTranslatedMessage("このフォルダーはすでにお気に入りに登録されています");
     const nextFavorites = [...favorites, currentDirectory].slice(-5);
     const previousFavorites = preferences.favoriteDirectories;
     preferences.favoriteDirectories = nextFavorites;
-    try { savePreferences(); }
+    try { await savePreferences(); }
     catch (error) {
       preferences.favoriteDirectories = previousFavorites;
       return setTranslatedMessage("お気に入りを保存できません: {error}", { error });
@@ -924,12 +924,12 @@ export function createEditor(onPageChanged) {
 
   /// 二つの入力行を保存し、改行一つで結んだ本文ブロックを挿入する
   /// 各入力欄の改行を空白へ整え、貼り付けでもブロック全体を二行に保つ
-  function confirmTwoLineBlockInsertion() {
+  async function confirmTwoLineBlockInsertion() {
     const lines = [getElement("insert-block-line-1"), getElement("insert-block-line-2")]
       .map((input) => input.value.replace(/[\r\n]+/g, " "));
     const previousLines = preferences.lastInsertBlockLines;
     preferences.lastInsertBlockLines = lines;
-    try { savePreferences(); }
+    try { await savePreferences(); }
     catch (error) {
       preferences.lastInsertBlockLines = previousLines;
       setTranslatedMessage("テキストブロックを保存できません: {error}", { error });
@@ -1395,7 +1395,7 @@ export function createEditor(onPageChanged) {
     getElement("folder-jump").addEventListener("change", navigateFromFolderJump);
     getElement("sort-mode").addEventListener("change", (event) => {
       preferences.sortMode = (event.target).value;
-      savePreferences(); renderFileList();
+      savePreferences().catch(error => setTranslatedMessage("設定を保存できません: {error}", { error })); renderFileList();
     });
   }
 

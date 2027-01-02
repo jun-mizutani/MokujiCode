@@ -575,29 +575,6 @@ fn proposal_report(proposals: &[Proposal], checks: &[String], language: PromptLa
     report
 }
 
-/// 作業結果を先頭に残し、補足が一部だけ届いた場合も受信済みの本文を添える
-fn proposal_answer(
-    report: String,
-    answer: &str,
-    explanation: &str,
-    language: PromptLanguage,
-) -> String {
-    let mut result = report;
-    if !answer.trim().is_empty() {
-        result.push_str("\n\n");
-        result.push_str(answer);
-    }
-    let explanation = explanation.trim();
-    if !explanation.is_empty() {
-        let label = match language {
-            PromptLanguage::Ja => "モデルの作業メモ",
-            PromptLanguage::En => "Model work note",
-        };
-        result.push_str(&format!("\n\n{label}\n{explanation}"));
-    }
-    result
-}
-
 /// 次の入力候補に、まだ実行していない要求の結果と案内文を加える
 fn deferred_candidate_messages(
     messages: &[Value],
@@ -1147,17 +1124,41 @@ pub(crate) async fn agent_send(
     // 送信開始時に保存済みの候補だけを取得し、今回の候補はツール結果で返す
     tail.extend(previous_proposal_states(&history));
     let prior: Vec<_> = history.iter().flat_map(|t| &t.proposals).collect();
-    let mut last_save = prior.iter().rev().find(|p|p.applied).map(|p|p.id.clone()).unwrap_or_default();
+    // 保存済みと返っただけの操作は対象外。実際に書き込んだ保存だけを含める
+    let mut saved_ids = Vec::new();
+    for turn in &history {
+        saved_ids.extend(turn.proposals.iter().filter(|p|p.applied).map(|p|p.id.clone()));
+        saved_ids.extend(turn.tool_records.iter().filter(|t| t.name=="save_file" && t.succeeded && !t.deferred
+            && serde_json::from_str::<Value>(&t.result_excerpt).is_ok_and(|v|v["status"]=="saved"))
+            .map(|t|t.call_id.clone()));
+    }
+    let mut last_save = saved_ids.last().cloned().unwrap_or_default();
+    let mut snapshot = agent_metrics::snapshot(&saved_ids);
     let mut check_count = 0usize;
     let mut checks_before = Vec::new();
     let mut last_check = None;
     for record in history.iter().rev().filter_map(|t|t.run_usage.as_ref()?.metrics.as_ref())
         .flat_map(|m|m.tools.iter().rev()).filter_map(|t|t.verification.as_ref()).take(3) {
-        if record["save"] == last_save {check_count=check_count.max(record["check"].as_u64().unwrap_or(0) as usize);}
+        if record["snapshot"] == snapshot { last_save=record["save"].as_str().unwrap_or_default().to_owned();check_count=check_count.max(record["check"].as_u64().unwrap_or(0) as usize);}
         last_check.get_or_insert_with(|| record.clone());
         let mut view = record.clone();
-        if let Some(fields) = view.as_object_mut() { fields.remove("output_hash"); }
+        if let Some(fields) = view.as_object_mut() { fields.remove("output_hash"); fields.remove("snapshot"); }
         checks_before.push(view);
+    }
+    if !saved_ids.is_empty() || last_check.is_some() {
+        let status = agent_metrics::status(last_check.as_ref(), &snapshot);
+        let checked = last_check.as_ref().and_then(|c|c["save"].as_str()).unwrap_or("-");
+        tail.push(json!({"role":"user","content":format!("Save reference: {last_save}; last check: {checked}; {status}. On a new save, earlier checks are historical. Recheck the saved implementation before claiming success; report any gaps.")}));
+    }
+    let issues = agent_metrics::issues(&history);
+    if !issues.is_empty() {
+        tail.push(json!({"role":"user","content":format!("Issue references [issue_id, description, prior corrections]. Use only for the same defect. Data: {}",json!(issues))}));
+    }
+    let earlier_checks: Vec<_> = history.iter().filter_map(|t|t.run_usage.as_ref()?.metrics.as_ref())
+        .flat_map(|m|m.tools.iter()).filter_map(|t|t.verification.as_ref()).collect();
+    let checklist = agent_metrics::checklist_view(&prior,&earlier_checks,&snapshot);
+    if !checklist.is_empty() {
+        tail.push(json!({"role":"user","content":format!("Acceptance items (data): {}",json!(checklist))}));
     }
     let items = agent_metrics::tasks(&prior);
     if !items.is_empty() || !checks_before.is_empty() {
@@ -1245,6 +1246,8 @@ pub(crate) async fn agent_send(
     let mut auto_apply_errors = Vec::new();
     let mut waiting_directory = false;
     let mut deferred_path = None;
+    // アプリ自身が工程を終了した場合とモデルが最終回答を返した場合を生成元で識別する
+    let mut model_replied = false;
     let mut answer = String::new();
     let mut thinking = String::new();
     let mut input_counts = Vec::new();
@@ -1827,7 +1830,17 @@ pub(crate) async fn agent_send(
                             || IMPLEMENTATION_TOOL_NAMES.contains(&name);
                         let executed = !deferred && allowed;
                         // 保留中の要求や質問だけで自動保存に進まない。候補ごとに設定も再確認する
+                        let mut issue_review = false;
                         let inline = intent::separate(name, arguments, history.len());
+                        if executed && classification.issue_id.is_none()
+                            && matches!(inline.as_ref().and_then(|v|v.1.as_deref()),Some("correct"|"syntax_repair")) {
+                            if let Ok(raw)=serde_json::from_str::<Value>(arguments) {
+                                if let Some((key,_,count))=issues.iter().find(|row| raw["issue_id"]==row.0) {
+                                    classification.issue_id=Some(key.clone());
+                                    issue_review=*count>=1;
+                                }
+                            }
+                        }
                         let arguments = inline.as_ref().map_or(arguments, |v| v.0.as_str());
                         let mode = inline.as_ref().and_then(|v| v.1.as_deref());
                         let checking=matches!(name,"run_command"|"run_python");
@@ -2264,8 +2277,11 @@ pub(crate) async fn agent_send(
                         };
                         if executed && !deferred { counts[usize::from(!content["error"].is_null())]+=1; }
                         if executed && !deferred && (name.starts_with("propose_") || name=="save_file") {
-                            if content["state"]=="applied" || (name=="save_file" && content["error"].is_null()) {
+                            if content["state"]=="applied" || (name=="save_file" && content["status"]=="saved") {
                                 last_save=content["id"].as_str().unwrap_or(id).to_owned();
+                                saved_ids.push(last_save.clone());
+                                snapshot=agent_metrics::snapshot(&saved_ids);
+                                content["verification_state"]=json!("New save: earlier checks are historical. Recheck the saved implementation before claiming success; report any gaps.");
                                 check_count=0;
                             }
                             if name.starts_with("propose_") && content["id"].is_string() {
@@ -2273,10 +2289,28 @@ pub(crate) async fn agent_send(
                                 if !items.is_empty(){content["work_items"]=json!(items);}
                             }
                         }
+                        if issue_review && content.is_object() {
+                            content["review_issue"]=json!("Reconsider the cause of this same defect. Inspect callers, dependencies and inputs. Test an alternative explanation against the saved implementation.");
+                        }
+                        if name.starts_with("propose_") {
+                            if let Some(p) = proposals.iter().find(|p|content["id"]==p.id) {
+                                let items=agent_metrics::checklist(p);
+                                if !items.is_empty(){content["acceptance_items"]=json!(items);}
+                            }
+                        }
                         let verification=if checking && executed && !deferred && !clock.execution().saturating_sub(exec_before).is_zero(){
                             check_count+=1;
-                            let record = agent_metrics::verification(&mut content, check_args.as_ref().map(|a|&a.1),
+                            let mut record = agent_metrics::verification(&mut content, check_args.as_ref().map(|a|&a.1),
                                 &last_save, check_count, last_check.as_ref(), matches!(language,PromptLanguage::En));
+                            record["snapshot"]=json!(snapshot);
+                            if let Some(key)=record["plan"]["check_id"].as_str() {
+                                let known=prior.iter().copied().chain(proposals.iter()).any(|p|p.applied &&
+                                    agent_metrics::checklist(p).iter().any(|(id,_)|id==key));
+                                let evidence=agent_metrics::proof(&record,&content).filter(|_|known);
+                                content["item_state"]=json!(if evidence.is_some() {"confirmed"} else {"unverified"});
+                                record["evidence"]=json!(evidence);
+                            }
+                            content["verification_state"]=json!(agent_metrics::status(Some(&record),&snapshot));
                             last_check = Some(record.clone());
                             Some(record)
                         }else{None};
@@ -2739,6 +2773,7 @@ pub(crate) async fn agent_send(
                     if matches!(final_reason, None | Some(FinalAnswerReason::DocumentRead)) {
                         tool_continuation_pending = false;
                     }
+                    model_replied = true;
                     return Ok(answer);
                 }
             }
@@ -2797,13 +2832,21 @@ pub(crate) async fn agent_send(
             PromptLanguage::En => "No change proposal was created for the syntax error. Retry after reading the current source around the reported location.",
         }.into();
     }
+    // ツール直前の本文は work_messages と tool_exchange の元の位置に残す
+    let model_text = if !proposals.is_empty() && (model_replied || error.is_some()) {
+        std::mem::take(&mut answer)
+    } else { String::new() };
     if !proposals.is_empty() {
-        let report = proposal_report(&proposals, &checks, language);
-        // 同じ生成で届いた公開メモを回答に添え、別の system で再生成する往復を省く
-        let note = work_messages
-            .last()
-            .map_or("", |m| recovery_excerpt(&m.text, 1000));
-        answer = proposal_answer(report, &answer, note, language);
+        let mut report = proposal_report(&proposals, &checks, language);
+        let records:Vec<_> = metrics.tools.iter().filter_map(|t|t.verification.as_ref()).collect();
+        for row in agent_metrics::checklist_view(&proposals.iter().collect::<Vec<_>>(), &records, &snapshot) {
+            let label=match (language,row["state"]=="confirmed") {
+                (PromptLanguage::Ja,true)=>"確認済み", (PromptLanguage::Ja,false)=>"未確認",
+                (_,true)=>"Confirmed", (_,false)=>"Unverified"
+            };
+            report.push_str(&format!("\n{label} · {}",row["item"].as_str().unwrap_or_default()));
+        }
+        answer = if answer.is_empty() { report } else { format!("{report}\n\n{answer}") };
     }
     if !auto_apply_errors.is_empty() {
         let heading = match language {
@@ -2860,6 +2903,11 @@ pub(crate) async fn agent_send(
     } else {
         answer
     };
+    let (application_report, answer) = if proposals.is_empty() {
+        (None, answer)
+    } else {
+        (Some(answer), model_text)
+    };
     classification.implementation = implementation_requested;
     if hooks.after_turn {hook_reports.push(super::agent_workflow::report("turnSummary","",counts[0],counts[1]));}
     history.push(Turn {
@@ -2869,6 +2917,7 @@ pub(crate) async fn agent_send(
         prompt,
         selection,
         image_name: image.map(|image| image.name),
+        application_report,
         answer,
         resumed_from,
         thinking,
@@ -3080,12 +3129,6 @@ mod tests {
         assert!(report.contains("demo.txt · 確認待ち"));
         assert!(report.contains("before → after"));
         assert!(report.contains("run_python · exit 2"));
-        assert_eq!(
-            proposal_answer(report.clone(), "", "", PromptLanguage::Ja),
-            report
-        );
-        let partial = proposal_answer(report.clone(), "", "途中まで届いた補足", PromptLanguage::Ja);
-        assert!(partial.starts_with(&report) && partial.ends_with("途中まで届いた補足"));
         proposal.applied = true;
         assert!(proposal_report(&[proposal], &[], PromptLanguage::En).contains("demo.txt · Saved"));
     }

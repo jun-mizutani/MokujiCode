@@ -164,12 +164,86 @@ pub(super) fn diagnose(trace: &mut Value, timings: Option<&Value>, server: Optio
     }
 }
 
+// 手動適用の順序に依存せず、検証当時の適用済み候補と保存操作の集合を照合する
+pub(super) fn snapshot(ids: &[String]) -> String {
+    let mut keys = ids.to_vec();
+    keys.sort();
+    digest(&json!(keys))
+}
+
+pub(super) fn status(check: Option<&Value>, snapshot: &str) -> &'static str {
+    let Some(c) = check else { return "unverified" };
+    if c["snapshot"] != snapshot { return "unverified: earlier or unknown save set"; }
+    if c["status"] != "completed" || c["exit"] != 0 { return "check failed or incomplete"; }
+    match c["plan"]["scope"].as_str() {
+        Some("implementation") => "implementation check ran (model-declared scope); assess output",
+        Some("design") => "design only; implementation unverified",
+        _ => "unknown check scope; implementation unverified",
+    }
+}
+
+// 新しい対象は最初の適用済み候補に結び、同一問題として明示された訂正だけを集計する
+pub(super) fn issues(history: &[super::agent_history::Turn]) -> Vec<(String,String,usize)> {
+    let mut rows: Vec<(String,String,usize)> = vec![];
+    for turn in history.iter().rev().take(5) {
+        let Some(p) = turn.proposals.iter().find(|p|p.applied && !p.directory) else {continue};
+        let id = turn.intent.as_ref().and_then(|i|i.issue_id.clone()).unwrap_or_else(||format!("I:{}",p.id));
+        let correction = usize::from(turn.intent.as_ref().is_some_and(|i|i.correction || i.syntax_repair));
+        if let Some(row) = rows.iter_mut().find(|row|row.0==id) {
+            row.2 += correction;
+        } else {
+            let label = p.work_note.as_ref().map(|n|n.decision.as_str()).unwrap_or(&turn.prompt);
+            rows.push((id,label.chars().take(120).collect(),correction));
+        }
+    }
+    rows
+}
+
+pub(super) fn checklist(p:&crate::agent_changes::Proposal) -> Vec<(String,String)> {
+    let Some(note) = &p.work_note else {return vec![]};
+    let items = if note.checks.is_empty() && !note.verification.is_empty() {
+        std::slice::from_ref(&note.verification)
+    } else { note.checks.as_slice() };
+    items.iter().enumerate().map(|(i,text)|(format!("{}:V{}",p.id,i+1),text.clone())).collect()
+}
+
+// 検証対象のIDと標準出力を突き合わせ、実行終了だけで項目を完了にしない
+pub(super) fn proof(record:&Value, result:&Value) -> Option<String> {
+    let key = record["plan"]["check_id"].as_str()?;
+    if record["plan"]["scope"]!="implementation" || record["exit"]!=0 || record["status"]!="completed"
+        || result["output_truncated"]==true {return None}
+    let output:Value = serde_json::from_str(result["stdout"].as_str()?).ok()?;
+    if output["check_id"]!=key || output["passed"]!=true {return None}
+    let evidence = output["evidence"].as_str()?.trim();
+    (!evidence.is_empty()).then(||evidence.chars().take(160).collect())
+}
+
+// 最新の試行を採用し、保存集合が変われば以前の成功を再確認待ちに戻す
+pub(super) fn checklist_view(proposals:&[&crate::agent_changes::Proposal], checks:&[&Value], snapshot:&str) -> Vec<Value> {
+    let mut rows=vec![];
+    for p in proposals.iter().rev() {
+        for (id,item) in checklist(p) {
+            let last=checks.iter().rev().find(|c|c["plan"]["check_id"]==id);
+            let state = if !p.applied {"pending_save"}
+                else if let Some(c)=last {
+                    if c["snapshot"]!=snapshot {"recheck"}
+                    else if c["evidence"].is_string() {"confirmed"} else {"unverified"}
+                } else {"unverified"};
+            let mut row=json!({"id":id,"item":item,"state":state});
+            if state=="confirmed" {row["evidence"]=last.unwrap()["evidence"].clone();}
+            rows.push(row);
+            if rows.len()==12 {return rows}
+        }
+    }
+    rows
+}
+
 /// 実行引数から任意の検証計画を分離する。説明欄をコマンドへ渡さない
 pub(super) fn separate(args: &str) -> Option<(String, Value)> {
     let mut obj: Value = serde_json::from_str(args).ok()?;
     let plan = obj.as_object_mut()?.remove("verification")?;
     let mut fields = json!({});
-    for key in ["target", "hypothesis", "method", "expected", "remaining"] {
+    for key in ["check_id", "scope", "target", "hypothesis", "method", "expected", "remaining"] {
         if let Some(v) = plan[key].as_str() {
             fields[key] = json!(v.chars().take(160).collect::<String>());
         }
@@ -318,4 +392,44 @@ mod verification_tests {
         assert!(txt.contains("R2 [open]"));
         assert!(!tasks(&[&next, &first]).contains("addressed"));
     }
+}
+
+#[test]
+fn saved_checks_and_repeated_corrections() {
+    let snapshot_a = snapshot(&["a".into()]);
+    let snapshot_ab = snapshot(&["b".into(),"a".into()]);
+    let mut check = json!({"snapshot":snapshot_a,"status":"completed","exit":0,"plan":{"scope":"design"}});
+    assert!(status(Some(&check),&snapshot_a).contains("design only"));
+    check["plan"]["scope"]=json!("implementation");
+    assert!(status(Some(&check),&snapshot_a).contains("check ran"));
+    assert!(status(Some(&check),&snapshot_ab).starts_with("unverified"));
+    let turn = || serde_json::from_value(json!({"prompt":"x","answer":"y","tools":[],
+        "intent":{"correction":true},"proposals":[{"id":"p","path":"file.js","old_text":"a",
+        "new_text":"b","applied":true,"result_revision":"r"}]})).unwrap();
+    assert_eq!(issues(&[turn()])[0].2,1);
+    let mut second = turn();
+    second.proposals[0].id="other".into();
+    assert_eq!(issues(&[turn(),second]).len(),2);
+    let mut second = turn();
+    second.proposals[0].id="other".into();
+    second.intent.as_mut().unwrap().issue_id=Some("I:p".into());
+    assert_eq!(issues(&[turn(),second])[0].2,2);
+    check["plan"]["check_id"]=json!("p:V1");
+    let output=json!({"stdout":r#"{"check_id":"p:V1","passed":true,"evidence":"x=1"}"#});
+    assert_eq!(proof(&check,&output).as_deref(),Some("x=1"));
+    let mut saved = turn();
+    let p = &mut saved.proposals[0];
+    p.work_note = crate::agent_work_note::WorkNote::parse(&json!({"decision":"change","checks":["position","appearance"]}));
+    check["snapshot"]=json!("s");
+    check["evidence"]=json!(proof(&check,&output));
+    let rows = checklist_view(&[p], &[&check], "s");
+    assert_eq!(rows[0]["state"], "confirmed");
+    assert_eq!(rows[1]["state"], "unverified");
+    assert_eq!(checklist_view(&[p], &[&check], "new")[0]["state"], "recheck");
+    let mut failed=check.clone();
+    failed["evidence"]=Value::Null;
+    assert_eq!(checklist_view(&[p], &[&check,&failed], "s")[0]["state"], "unverified");
+    assert!(proof(&check,&json!({"stdout":"ok"})).is_none());
+    check["plan"]["scope"]=json!("design");
+    assert!(proof(&check,&output).is_none());
 }

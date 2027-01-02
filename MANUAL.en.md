@@ -337,7 +337,9 @@ The display language selects which prompt version is sent to the model. For exam
 | System prompts by language and purpose | `system-prompts.json` |
 | Up to eight server profiles and the active slot | `server-profiles.json` |
 | Project run limits and development steps | `*.limits.json` and `*.development.json` in `agent/` |
-| Panel widths, registered folders, last selection, display settings, and key bindings | WebView local storage |
+| Display and reply languages, zoom, panel widths, favorites, startup folder and key bindings | `preferences.json` |
+| Registered folders, project identifiers and names, last project and chat number, Git selections | `projects.json` |
+| Startup language for native menus | `ui-language` |
 
 | OS | Typical app data directory |
 | --- | --- |
@@ -345,16 +347,25 @@ The display language selects which prompt version is sent to the model. For exam
 | Windows | `%APPDATA%\org.mztn.MokujiCode` |
 | Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/org.mztn.MokujiCode/` |
 
-On the first launch after MokujiTauri, the app carries the old application data into this location. If the same item exists in both locations, the new copy takes priority and the older conflicting item remains in the old folder. The app also reads the previous local-storage preference key and saves those settings under the new key.
+On the first launch after MokujiTauri, the app carries the old application data into this location. If the same item exists in both locations, the new copy takes priority and the older conflicting item remains in the old folder.
+#### Import previous settings
+
+Launch the update once under the same OS account. For missing settings files, the app reads `mokuji-code-preferences` from the same WebView’s localStorage, falling back to `mokuji-tauri-preferences` if the first key is absent. Existing JSON files take priority. The original entries remain available for recovery. Subsequent changes are saved by Rust.
+
+If loading fails, the app suspends saving preferences and the project list for that run to protect existing data. Check permissions and JSON contents, restore a backup if necessary, and restart.
 
 #### Back up history or move a working folder
 
-A project's storage key is derived from its normalized working-folder path. If you move that folder, use **Project Settings…** on the existing project to link its chats and settings to the new location. The mapping is stored in `agent/project-folders.json`.
+Select the project in the sidebar, open **Project Settings…**, edit **Project name**, and choose **Save**. The folder name and chat history stay intact.
+
+To separate implementation and review, choose the same folder again with **＋ Project** and confirm. The app registers a numbered project and opens its settings. Edit the name and save. Chats and project settings are independent. Both projects share files and the Git working tree, so edits saved in either are visible in both.
+
+The first registration uses the normalized path for storage. Additional registrations use a unique identifier together with the path. If you move that folder, use **Project Settings…** on the existing project to link its chats and settings to the new location. The mapping is stored in `agent/project-folders.json`.
 
 - The first chat stores individual turns such as `0.json` and `1.json` in `agent/<project ID>.turns/`.
 - Additional chats use `agent/<project ID>.sessions/<chat number>.turns/`. The corresponding `<chat number>.json` also provides data for the chat list.
 
-Quit the app before copying its data. Back up the app data directory and the project's source files separately. To access a restored chat, select the original working folder or reconnect it through **Project Settings…**. WebView preferences such as panel widths may need to be set again in a new environment.
+Quit the app before copying its data. Back up the app data directory and the project's source files separately. To access a restored chat, select the original working folder or reconnect it through **Project Settings…**. Keep `projects.json` together with `agent/` so that multiple projects sharing a folder retain their own histories. Restore the app data before launching on another computer, then check the server executable and model paths.
 
 #### Add read-only reference folders
 
@@ -612,7 +623,7 @@ Open **Run Limits…** in the project sidebar.
 
 The elapsed timer pauses while a tool waits for your approval. The app records the wait separately. From the third Python or command check since the last recorded save, it asks the model to review the evidence and specify a new condition before checking again. Further checks remain available.
 
-**KV cache diagnostics**　Expand the performance details below a response. In each generation, `stream.timings.cache_n` counts reused tokens and `prompt_n` counts newly processed tokens. In `cache_trace`, compare `phase`, `common_messages`, `first_difference.position` (one-based) and `tools_changed`. With `reuse: zero`, a managed server can supply up to 16 diagnostic events in `server_log` from the last 16 KiB received during generation. Concurrent requests can contribute events. A missing cache count appears as `unreported`.
+**KV cache diagnostics**　Expand **Performance measurements** below a reply to compare token counts, timings and finish reasons by generation, followed by tool results and durations. A dash indicates missing data. Open **Raw data (JSON)** for the fields below. In each generation, `stream.timings.cache_n` counts reused tokens and `prompt_n` counts newly processed tokens. In `cache_trace`, compare `phase`, `common_messages`, `first_difference.position` (one-based) and `tools_changed`. With `reuse: zero`, a managed server can supply up to 16 diagnostic events in `server_log` from the last 16 KiB received during generation. Concurrent requests can contribute events. A missing cache count appears as `unreported`.
 
 Projects saved with the previous defaults (50 rounds, 3,600 seconds, unlimited cumulative input, and three repeated failures) use 128 rounds for new requests. You can still enter and save 50 rounds in **Run Limits…**.
 
@@ -666,3 +677,11 @@ See **Run generated Python code** for the OS-specific requirements of the Python
 **Custom launch command** can be enabled in the server settings for each preset. Enter the executable on the first line and each argument on its own line. Paths with spaces need no quotes. All generated launch arguments and additional arguments are replaced by this list. Set the connection host and port to match the server arguments. The working directory still applies. Commands run directly without shell expansion. To use shell syntax, explicitly launch a shell with its arguments.
 
 In Server Settings, select a saved slot and choose a destination to copy its saved settings. Copying to an occupied slot asks for confirmation before overwriting. Delete Slot removes the selected saved settings after confirmation. Save any edits before copying. If the selected active slot is deleted, the first remaining saved slot becomes active.
+
+### Correction targets and outstanding checks
+
+When an earlier fix is insufficient, describe the target and remaining symptom. The app supplies recently applied proposals. The model selects an ID when it identifies the same defect. Repeated corrections to that ID prompt the model to reconsider the cause.
+
+When the model registers acceptance items, the app assigns an ID to each. Saved items remain unverified until a check of the saved implementation returns the matching ID, a passing result and evidence. A subsequent save requires rechecking. Review test results and visual observations for their respective scope.
+
+The app displays its recorded work report. The standard prompt asks the model to explain rationale, user impact, evidence and remaining issues in its own words, omitting copies of the report.

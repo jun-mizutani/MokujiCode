@@ -16,50 +16,61 @@ export const defaultPreferences = {
   lineNumbers: true, ruler: true, headingFamily: "hash", functionHeadings: false,
   htmlHeadings: true, highlightComments: true, customHeadingRules: "", editorZoom: 100, previewZoom: 100, agentZoom: 100,
   startupLocation: "home", customDirectory: null, sortMode: "name", sidebarWidth: 226,
-  agentProjects: [], agentGitSelections: {}, lastAgentProject: "", lastAgentSession: 1, agentSidebarWidth: 226,
+  agentProjects: [], agentProjectNames: {}, agentGitSelections: {}, lastAgentProject: "", lastAgentSession: 1, agentSidebarWidth: 226,
   favoriteDirectories: [], previousDirectory: null, lastInsertBlockLines: ["", ""], keybindings: defaultBindings,
 };
 
 const preferencesStorageKey = "mokuji-code-preferences";
 const legacyPreferencesStorageKey = "mokuji-tauri-preferences";
 
-export let preferences = readPreferences();
-
-/// localStorageに保存した設定を読み、欠けた項目とフォルダー履歴を検証する
-/// JSON破損やWebViewの保存制限がある場合も、初期設定で編集画面を利用できる
-function readPreferences() {
-  try {
-    const stored = localStorage.getItem(preferencesStorageKey)
-      ?? localStorage.getItem(legacyPreferencesStorageKey);
-    if (!stored) return structuredClone(defaultPreferences);
-    if (!localStorage.getItem(preferencesStorageKey)) {
-      localStorage.setItem(preferencesStorageKey, stored);
-    }
-    const parsed = JSON.parse(stored);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return structuredClone(defaultPreferences);
-    const loaded = {...structuredClone(defaultPreferences),...parsed, keybindings: {...defaultBindings,...parsed.keybindings } };
-    if (!["system", "ja", "en"].includes(loaded.uiLanguage)) loaded.uiLanguage = "system";
-    if (!["auto", "ja", "en"].includes(loaded.replyLanguage)) loaded.replyLanguage = "auto";
-    const favoritePaths = Array.isArray(parsed.favoriteDirectories)
-      ? parsed.favoriteDirectories.filter((path) => typeof path === "string" && path.length > 0) : [];
-    loaded.favoriteDirectories = [...new Set(favoritePaths)].slice(-5);
-    loaded.previousDirectory = typeof parsed.previousDirectory === "string" ? parsed.previousDirectory : null;
-    loaded.agentProjects = Array.isArray(parsed.agentProjects)
-      ? [...new Set(parsed.agentProjects.filter((path) => typeof path === "string" && path.length > 0))] : [];
-    loaded.lastAgentProject = loaded.agentProjects.includes(parsed.lastAgentProject) ? parsed.lastAgentProject : "";
-    loaded.lastAgentSession = Number.isInteger(parsed.lastAgentSession) ? parsed.lastAgentSession : 1;
-    const blockLines = Array.isArray(parsed.lastInsertBlockLines) ? parsed.lastInsertBlockLines : [];
-    loaded.lastInsertBlockLines = [0, 1].map((index) => String(blockLines[index] ?? "").replace(/[\r\n]+/g, " "));
-    return loaded;
-  } catch {
-    return structuredClone(defaultPreferences);
+// 画面を組み立てる前に設定を復元し、初期値による上書きを防ぐ
+let loadFailure;
+export let preferences = structuredClone(defaultPreferences);
+try {
+  let saved = await invoke("load_preferences", { legacy: null });
+  if (saved === null) {
+    const stored = localStorage.getItem(preferencesStorageKey) ?? localStorage.getItem(legacyPreferencesStorageKey);
+    const legacy = stored === null ? {} : JSON.parse(stored);
+    saved = await invoke("load_preferences", { legacy: normalizePreferences(legacy) });
   }
+  preferences = normalizePreferences(saved);
+} catch (error) {
+  loadFailure = String(error);
+  const message = navigator.language.startsWith("ja")
+    ? "設定の読み込みに失敗しました。元のデータを保護するため設定の保存を停止します。"
+    : "Settings could not be loaded. Saving settings is disabled to protect your data.";
+  await tauri.dialog.message(message + "\n" + loadFailure, { kind: "error" }).catch(console.error);
 }
 
-/// 変更済み設定をアプリ専用のlocalStorageキーへ保存する
-/// 保存失敗は画面操作を止めず、呼び出し元がステータス欄へ説明を出せるよう例外を返す
+function normalizePreferences(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid preferences");
+  const loaded = {...structuredClone(defaultPreferences),...parsed, keybindings: {...defaultBindings,...parsed.keybindings } };
+  if (!["system", "ja", "en"].includes(loaded.uiLanguage)) loaded.uiLanguage = "system";
+  if (!["auto", "ja", "en"].includes(loaded.replyLanguage)) loaded.replyLanguage = "auto";
+  const favoritePaths = Array.isArray(parsed.favoriteDirectories)
+    ? parsed.favoriteDirectories.filter((path) => typeof path === "string" && path.length > 0) : [];
+  loaded.favoriteDirectories = [...new Set(favoritePaths)].slice(-5);
+  loaded.previousDirectory = typeof parsed.previousDirectory === "string" ? parsed.previousDirectory : null;
+  loaded.agentProjects = Array.isArray(parsed.agentProjects)
+    ? [...new Set(parsed.agentProjects.filter((path) => typeof path === "string" && path.length > 0))] : [];
+  loaded.agentProjectNames = Object.fromEntries(loaded.agentProjects
+    .filter(key => typeof parsed.agentProjectNames?.[key] === "string")
+    .map(key => [key, parsed.agentProjectNames[key]]));
+  loaded.lastAgentProject = loaded.agentProjects.includes(parsed.lastAgentProject) ? parsed.lastAgentProject : "";
+  loaded.lastAgentSession = Number.isInteger(parsed.lastAgentSession) ? parsed.lastAgentSession : 1;
+  const blockLines = Array.isArray(parsed.lastInsertBlockLines) ? parsed.lastInsertBlockLines : [];
+  loaded.lastInsertBlockLines = [0, 1].map((index) => String(blockLines[index] ?? "").replace(/[\r\n]+/g, " "));
+  return loaded;
+}
+
+// 操作時点の値を順番に保存し、失敗した後も次の保存を試せるようにする
+let pendingSave = Promise.resolve();
 export function savePreferences() {
-  localStorage.setItem(preferencesStorageKey, JSON.stringify(preferences));
+  if (loadFailure !== undefined) return Promise.reject(new Error(loadFailure));
+  const settings = structuredClone(preferences);
+  const write = pendingSave.then(() => invoke("save_preferences", { settings }));
+  pendingSave = write.catch(() => {});
+  return write;
 }
 
 /// キー割り当て文字列の表記を検査し、修飾キー順を一定に揃えて返す
@@ -153,7 +164,7 @@ export function bindSettings({ applyEditorPreferences, loadDirectory, refreshAge
       startupLocation: getElement("pref-startup").value,
       keybindings: {...defaultBindings,...bindings },
     };
-    try { savePreferences(); } catch (error) { return setTranslatedMessage("設定を保存できません: {error}", { error }); }
+    try { await savePreferences(); } catch (error) { return setTranslatedMessage("設定を保存できません: {error}", { error }); }
     getElement("preferences-dialog").close();
     try { await refreshUiLanguage(); }
     catch (error) { return setMessage(displayError(error)); }
@@ -180,7 +191,7 @@ export function bindSettings({ applyEditorPreferences, loadDirectory, refreshAge
     preferences.startupLocation = "custom";
     preferences.customDirectory = path;
     getElement("pref-startup").value = "custom";
-    savePreferences();
+    try { await savePreferences(); } catch (error) { return setTranslatedMessage("設定を保存できません: {error}", { error }); }
     await loadDirectory(path);
   }
 
@@ -188,7 +199,7 @@ export function bindSettings({ applyEditorPreferences, loadDirectory, refreshAge
     if (!["system", "ja", "en"].includes(payload)) return;
     const previous = preferences.uiLanguage;
     preferences.uiLanguage = payload;
-    try { savePreferences(); }
+    try { await savePreferences(); }
     catch (error) {
       preferences.uiLanguage = previous;
       return setTranslatedMessage("設定を保存できません: {error}", { error });

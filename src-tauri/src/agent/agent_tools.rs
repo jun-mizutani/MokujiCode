@@ -261,14 +261,15 @@ pub(super) fn project_tools(language: PromptLanguage, commands: bool) -> Value {
     }
     for tool in tools.as_array_mut().expect("tool definitions are an array") {
         if matches!(tool["function"]["name"].as_str(),Some("run_python"|"run_command")) {
-            let fields:serde_json::Map<_,_> = ["target","hypothesis","method","expected","remaining"].into_iter()
+            let fields:serde_json::Map<_,_> = ["check_id","scope","target","hypothesis","method","expected","remaining"].into_iter()
                 .map(|k|(k.to_string(),json!({"type":"string","maxLength":160}))).collect();
             tool["function"]["parameters"]["properties"]["verification"]=json!({"type":"object","properties":fields,"additionalProperties":false,
-                "description":text("検証目的・仮説・方法・期待結果・残る条件。再検証では新しい条件を明記。","Target, hypothesis, method, expected outcome and remaining uncertainty. State the new condition on recheck.")});
+                "description":text("scope: implementation（保存物を直接確認）/ design（独立した計算）。検証目的・仮説・方法・期待結果・残る条件。再検証では新しい条件を明記。","scope: implementation (inspect/run saved target) or design (separate calculation). Target, hypothesis, method, expected outcome and remaining uncertainty. State the new condition on recheck.")});
         }
         if super::agent_run::intent::supported(tool["function"]["name"].as_str().unwrap_or("")) {
             let fields = &mut tool["function"]["parameters"]["properties"];
             fields["request_mode"] = json!({"type":"string","enum":["implement", "correct", "resume", "staged", "syntax_repair", "proposal_only"]});
+            fields["issue_id"] = json!({"type":"string","description":text("同じ不具合の訂正だけに既存IDを指定","Existing ID only for the same defect")});
             fields["turns_back"] = json!({"type":"integer","minimum":1,"maximum":3});
         }
         if matches!(tool["function"]["name"].as_str(),

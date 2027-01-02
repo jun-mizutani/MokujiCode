@@ -10,6 +10,7 @@ use serde_json::Value;
 pub(crate) struct Intent {
     pub implementation: bool,
     pub correction: bool,
+    pub issue_id: Option<String>,
     pub resume: bool,
     pub resume_turn: Option<usize>,
     pub syntax_repair: bool,
@@ -30,9 +31,10 @@ pub(super) fn separate(name: &str, args: &str, len: usize) -> Option<(String, Op
     if !supported(name) { return None; }
     let mut value: Value = serde_json::from_str(args).ok()?;
     let fields = value.as_object_mut()?;
+    let issue = fields.remove("issue_id");
     let mode = fields.remove("request_mode");
     let back = fields.remove("turns_back");
-    if mode.is_none() && back.is_none() { return None; }
+    if issue.is_none() && mode.is_none() && back.is_none() { return None; }
     let index = match back {
         None => len.checked_sub(1),
         Some(v) => v.as_u64().filter(|n| (1..=3).contains(n)).and_then(|n| len.checked_sub(n as usize)),
@@ -46,7 +48,7 @@ mod tests {
     use super::*;
     #[test]
     fn separate_only_top_level() {
-        let (args, mode, index) = separate("propose_file", r#"{"request_mode":"correct","turns_back":2,"content":"resume"}"#, 3).unwrap();
+        let (args, mode, index) = separate("propose_file", r#"{"request_mode":"correct","turns_back":2,"issue_id":"I:p","content":"resume"}"#, 3).unwrap();
         assert_eq!(args, r#"{"content":"resume"}"#);
         assert_eq!(mode.as_deref(), Some("correct"));
         assert_eq!(index, Some(1));

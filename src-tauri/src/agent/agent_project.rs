@@ -44,7 +44,8 @@ pub(super) fn project_location(
     path: &str,
     allow_missing: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let raw = Path::new(path);
+    let (prefix, folder) = split_project(path)?;
+    let raw = Path::new(folder);
     let root = match raw.canonicalize() {
         Ok(root) if root.is_dir() => root,
         Err(error)
@@ -57,7 +58,7 @@ pub(super) fn project_location(
         _ => return Err("作業フォルダーを選択してください".into()),
     };
     let aliases = project_aliases(app)?;
-    let key = project_key(&root);
+    let key = project_key(prefix, &root);
     let storage = project_storage(app, aliases.get(&key).unwrap_or(&key))?;
     Ok((root, storage))
 }
@@ -66,10 +67,26 @@ pub(super) fn project_location(
 #[tauri::command]
 pub fn agent_project_folder(app: tauri::AppHandle, project_path: String) -> Result<String, String> {
     let (root, _) = project(&app, &project_path)?;
-    Ok(root.to_string_lossy().into_owned())
+    let (prefix, _) = split_project(&project_path)?;
+    Ok(format!("{prefix}{}", root.to_string_lossy()))
 }
 
-fn project_key(path: &Path) -> String {
+/// 同じフォルダーの追加登録だけ識別子を付け、ファイル操作には実パスを渡す
+fn split_project(value: &str) -> Result<(&str, &str), String> {
+    let Some(rest) = value.strip_prefix("mokuji:") else {
+        return Ok(("", value));
+    };
+    let (id, folder) = rest.split_once(':').ok_or("Invalid project identifier")?;
+    if uuid::Uuid::parse_str(id).is_err() || !Path::new(folder).is_absolute() {
+        return Err("Invalid project identifier".into());
+    }
+    Ok((&value[..value.len() - folder.len()], folder))
+}
+
+fn project_key(prefix: &str, path: &Path) -> String {
+    if !prefix.is_empty() {
+        return format!("{:x}", Sha256::digest(format!("{prefix}{}", path.to_string_lossy())));
+    }
     format!("{:x}", Sha256::digest(path.to_string_lossy().as_bytes()))
 }
 
@@ -111,7 +128,8 @@ pub fn agent_change_project_folder(
         return Err("別の依頼を実行中です".into());
     }
     let _running = Running(state.inner());
-    let old = PathBuf::from(project_path);
+    let (prefix, folder) = split_project(&project_path)?;
+    let old = PathBuf::from(folder);
     if !old.is_absolute() {
         return Err("元の作業フォルダーを確認してください".into());
     }
@@ -122,8 +140,8 @@ pub fn agent_change_project_folder(
     if !new.is_dir() {
         return Err("作業フォルダーを選択してください".into());
     }
-    let old_key = project_key(&old);
-    let new_key = project_key(&new);
+    let old_key = project_key(prefix, &old);
+    let new_key = project_key(prefix, &new);
     if old_key != new_key {
         let mut aliases = project_aliases(&app)?;
         let destination_id = aliases.get(&new_key).unwrap_or(&new_key);
@@ -160,7 +178,7 @@ pub fn agent_change_project_folder(
         }
         agent_changes::write_atomic(&path, &bytes, true, None, || Ok(()))?;
     }
-    Ok(new.to_string_lossy().into_owned())
+    Ok(format!("{prefix}{}", new.to_string_lossy()))
 }
 
 /// 開発手順を用途別に保存し、選択中のプロジェクトの依頼に添える
@@ -449,4 +467,17 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
         assert!(load_run_limits(&path).unwrap() == legacy);
     }
+}
+
+#[test]
+fn project_namespaces_keep_the_same_folder_and_distinct_history() {
+    let root = std::env::current_dir().unwrap();
+    let plain = root.to_str().unwrap();
+    let tagged = format!("mokuji:{}:{plain}", uuid::Uuid::new_v4());
+    let (prefix, path) = split_project(&tagged).unwrap();
+    assert_eq!(path, plain);
+    assert_eq!(split_project(plain).unwrap(), ("", plain));
+    assert_eq!(project_key("", &root), format!("{:x}", Sha256::digest(plain.as_bytes())));
+    assert_ne!(project_key(prefix, &root), project_key("", &root));
+    assert!(split_project("mokuji:invalid:relative").is_err());
 }

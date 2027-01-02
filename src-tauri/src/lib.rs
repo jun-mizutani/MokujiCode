@@ -14,6 +14,7 @@ mod agent_server;
 mod agent_stream;
 mod agent_verify;
 mod app_data_migration;
+mod preferences;
 mod app_menu;
 #[cfg(feature = "harness-bench")]
 mod harness_bench;
@@ -512,6 +513,8 @@ pub fn run() {
             agent_server::agent_server_stop,
             agent_server::agent_server_status,
             agent_server::agent_server_log,
+            preferences::load_preferences,
+            preferences::save_preferences,
             agent_profiles::agent_profiles,
             agent_profiles::agent_save_profile,
             agent_profiles::agent_choose_profile,

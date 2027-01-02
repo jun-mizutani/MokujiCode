@@ -7,13 +7,15 @@ use serde_json::{json, Value};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct WorkNote {
-    decision: String,
+    pub(crate) decision: String,
+    #[serde(default)]
+    pub(crate) checks: Vec<String>,
     reason: String,
     evidence: Vec<String>,
     pub(crate) remaining: Vec<String>,
     #[serde(default)]
     pub(crate) resolves: Vec<String>,
-    verification: String,
+    pub(crate) verification: String,
 }
 
 impl WorkNote {
@@ -50,6 +52,7 @@ impl WorkNote {
             decision,
             reason: Self::text(&value["reason"], 320),
             evidence: items("evidence"),
+            checks: items("checks"),
             remaining: items("remaining"),
             resolves: items("resolves"),
             verification: Self::text(&value["verification"], 240),
@@ -99,6 +102,7 @@ impl WorkNote {
                 "evidence":{"type":"array","items":{"type":"string"},"description":text("根拠となる箇所や観測事実（各160文字、3件まで）。", "Supporting locations or observations, up to 3 items of 160 characters each.")},
                 "resolves":{"type":"array","items":{"type":"string"},"maxItems":3,"description":text("この変更で対応する過去の残作業ID。候補の完全なUUID:R1 の形式で指定。","Earlier remaining items addressed by this change. Use full proposal UUID:R1, UUID:R2 or UUID:R3.")},
                 "remaining":{"type":"array","items":{"type":"string"},"description":text("未解決事項や残作業（各160文字、3件まで）。", "Open questions or remaining work, up to 3 items of 160 characters each.")},
+                "checks":{"type":"array","items":{"type":"string","maxLength":160},"maxItems":3,"description":text("独立した検証項目","Independent acceptance checks")},
                 "verification":{"type":"string","description":text("次に行う確認方法（240文字まで）。", "Suggested next check, up to 240 characters.")}
             },"required":["decision"],"additionalProperties":false})
     }

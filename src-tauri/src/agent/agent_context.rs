@@ -494,7 +494,7 @@ fn answer_for_context(turn: &Turn) -> &str {
 fn work_evidence(turn: &Turn) -> String {
     let mut lines = Vec::new();
     // エラー終了した往復は通常の回答履歴に入らないため、候補に残った設計判断も補う
-    if turn.error.is_some() || turn.answer.is_empty() {
+    if turn.error.is_some() || (turn.answer.is_empty() && turn.application_report.is_none()) {
         for proposal in turn.proposals.iter().rev().take(4) {
             if let Some(note) = &proposal.work_note {
                 lines.push(format!(
@@ -759,9 +759,10 @@ pub(super) fn context_messages(
                 completed_exchange(turn).filter(|_| !turn.tool_exchange.is_empty())
             {
                 messages.extend(exchange);
-                messages.push(json!({"role":"assistant","content":answer_for_context(turn)}));
+                if !answer_for_context(turn).is_empty() { messages.push(json!({"role":"assistant","content":answer_for_context(turn)})); }
             } else {
-                messages.push(json!({"role":"assistant","content":history_answer(turn)}));
+                let text = history_answer(turn);
+                if !text.is_empty() { messages.push(json!({"role":"assistant","content":text})); }
             }
         } else if turn.summary_note != Some(SummaryNote::Excluded) {
             let evidence = work_evidence(turn);
@@ -877,7 +878,7 @@ fn summary_blocks(
         let _ = write!(events, "\nuser:\n{}", source_request(turn));
         write_exchange(&mut events, turn, &mut offsets);
         offsets.push(events.len());
-        let _ = write!(events, "\nassistant:\n{}", answer_for_context(turn));
+        if !answer_for_context(turn).is_empty() { let _ = write!(events, "\nassistant:\n{}", answer_for_context(turn)); }
         for proposal in &turn.proposals {
             let _ = write!(events, "\n- {}", proposal_state_line(proposal));
         }
@@ -947,7 +948,7 @@ fn prefix_request(
         if !t.tool_exchange.is_empty() {
             prefix.extend(completed_exchange(t)?);
         }
-        prefix.push(json!({"role":"assistant","content":answer_for_context(t)}));
+        if !answer_for_context(t).is_empty() { prefix.push(json!({"role":"assistant","content":answer_for_context(t)})); }
     }
     if !last["messages"].as_array()?.starts_with(&prefix) {
         return None;
@@ -1666,6 +1667,30 @@ mod tests {
             history_user_message(&turn)["content"],
             "Inspect this\n[添付画像: screen.png]"
         );
+    }
+
+    // 表示だけの報告を分離し、最終本文がない場合も要求と結果の組を保持する
+    #[test]
+    fn display_report_stays_out_of_history_and_summary() {
+        for answer in ["", "MODEL_FINAL"] {
+            let turn: Turn = serde_json::from_value(json!({
+                "prompt":"task","answer":answer,"application_report":"DISPLAY_ONLY","tools":["propose_edit"],
+                "tool_exchange":[
+                    {"role":"assistant","content":"WORK_REASON","tool_calls":[{"id":"c","type":"function","function":{"name":"propose_edit","arguments":"{}"}}]},
+                    {"role":"tool","tool_call_id":"c","content":"RESULT_ID"}
+                ]
+            })).unwrap();
+            let history: Vec<Turn> = serde_json::from_value(json!([turn])).unwrap();
+            assert_eq!(history[0].application_report.as_deref(), Some("DISPLAY_ONLY"));
+            let messages = context_messages(&json!({"role":"system","content":"sys"}),&history,None,&[]);
+            assert_eq!(messages.last().unwrap()["role"], if answer.is_empty() {"tool"} else {"assistant"});
+            for text in [json!(messages).to_string(),summary_blocks(&history,0,1,None).unwrap().concat()] {
+                assert!(!text.contains("DISPLAY_ONLY"));
+                assert_eq!(text.matches("WORK_REASON").count(),1);
+                assert_eq!(text.matches("RESULT_ID").count(),1);
+                assert_eq!(text.matches("MODEL_FINAL").count(),usize::from(!answer.is_empty()));
+            }
+        }
     }
 
     // 同じパスの過去候補と今回の候補を、別のIDとメッセージで区別する

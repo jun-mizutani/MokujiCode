@@ -1,4 +1,7 @@
 {
+  "プロジェクト名": "Project name",
+  "同じフォルダー内で区別できるプロジェクト名を入力してください。": "Enter a distinct project name for this folder.",
+  "同じフォルダーに別のプロジェクトを追加しますか？ファイルは共有し、対話と設定は分けて保存します。": "Add another project for this folder? Files are shared. Chats and settings are stored separately.",
   "要約して再試行": "Compact and retry",
   "履歴を要約して再計数中（入力 {tokens} / {limit} tokens、処理済み {done} / {total}）": "Compacting history and recounting ({tokens} / {limit} tokens, {done} / {total} processed)",
   "開発手順の実行結果（ログは参考資料）": "Development results (log for reference)",

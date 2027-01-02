@@ -389,6 +389,10 @@ app.innerHTML = `
     <form id="agent-project-form">
       <h2 id="agent-project-settings-heading">プロジェクト設定</h2>
       <div class="agent-project-setting-row">
+        <label for="agent-project-name">プロジェクト名</label>
+        <input id="agent-project-name" type="text" maxlength="100" required>
+      </div>
+      <div class="agent-project-setting-row">
         <label for="agent-project-root">作業フォルダー</label>
         <input id="agent-project-root" type="text" readonly>
         <button id="agent-project-choose-root" type="button">選択…</button>
